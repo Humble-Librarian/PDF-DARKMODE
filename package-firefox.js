@@ -115,6 +115,7 @@ function build() {
     'DarkModeProcessor.js',
     'StorageManager.js',
     'AnnotationManager.js',
+    'PDFExportManager.js',
     'ThumbnailManager.js',
     'OutlineManager.js',
     'styles.css',

@@ -297,8 +297,30 @@ class UIController {
     }
 
     if (els.exportPdfBtn) {
-      els.exportPdfBtn.addEventListener('click', () => {
-        PDFExportManager.exportViaPrint();
+      els.exportPdfBtn.addEventListener('click', async () => {
+        const app = window.pdfDarkMode;
+        if (!app || !app.pdfDocument) return;
+        const progressText = document.getElementById('progressText');
+        els.exportPdfBtn.disabled = true;
+        try {
+          await PDFExportManager.exportDarkPDF({
+            pdfDocument: app.pdfDocument,
+            darkModeProcessor: this.darkModeProcessor,
+            annotationManager: this.annotationManager,
+            themeName: this.renderEngine ? this.renderEngine.currentTheme : app.currentTheme,
+            rotation: this.renderEngine ? this.renderEngine.getRotation() : 0,
+            fileName: app.originalFileName || 'Document',
+            onProgress: (cur, total) => {
+              if (progressText) progressText.textContent = `Exporting ${cur}/${total}...`;
+            }
+          });
+        } catch (err) {
+          console.error('Export failed:', err);
+          alert('Failed to export PDF.');
+        } finally {
+          if (progressText) progressText.textContent = '';
+          els.exportPdfBtn.disabled = false;
+        }
       });
     }
   }

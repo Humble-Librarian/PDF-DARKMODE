@@ -15,6 +15,7 @@ class PDFDarkMode {
     this.currentRotation = 0;
     this.docHash = null; // ponytail: hash of first 4KB, used as storage key
     this._saveTimer = null;
+    this._fileInputBound = false;
 
     // Subsystems (initialized when a PDF is loaded)
     this.darkModeProcessor = new DarkModeProcessor();
@@ -61,38 +62,44 @@ class PDFDarkMode {
   }
 
   _setupFileInput() {
+    if (this._fileInputBound) return;
+    this._fileInputBound = true;
+
     // File input
     const fileInput = document.getElementById('pdfFileInput');
     if (fileInput) {
       fileInput.addEventListener('change', (e) => this._handleFileSelect(e));
     }
 
-    // Drop zone
+    // Drop zone click
     const dropZone = document.getElementById('dropZone');
     if (dropZone) {
       dropZone.addEventListener('click', () => fileInput?.click());
-
-      dropZone.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dropZone.classList.add('drag-over');
-      });
-
-      dropZone.addEventListener('dragleave', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dropZone.classList.remove('drag-over');
-      });
-
-      dropZone.addEventListener('drop', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dropZone.classList.remove('drag-over');
-        if (e.dataTransfer.files.length > 0) {
-          this._handleFile(e.dataTransfer.files[0]);
-        }
-      });
     }
+
+    // Global drag-and-drop so dropping anywhere on the window (even across screens or over an open PDF) works
+    document.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (dropZone) dropZone.classList.add('drag-over');
+    });
+
+    document.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.relatedTarget === null && dropZone) {
+        dropZone.classList.remove('drag-over');
+      }
+    });
+
+    document.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (dropZone) dropZone.classList.remove('drag-over');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        this._handleFile(e.dataTransfer.files[0]);
+      }
+    });
   }
 
   // ---------------------------------------------------------------
@@ -106,7 +113,8 @@ class PDFDarkMode {
   }
 
   _handleFile(file) {
-    if (!file || file.type !== 'application/pdf') {
+    const isPdf = file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
+    if (!isPdf) {
       alert('Please select a valid PDF file.');
       return;
     }
@@ -130,18 +138,43 @@ class PDFDarkMode {
     if (progressText) progressText.textContent = 'Downloading PDF...';
 
     try {
-      const response = await fetch(url, { credentials: 'omit' });
-      if (!response.ok) throw new Error('Network response was not ok');
+      let response;
+      try {
+        response = await fetch(url, { credentials: 'include' });
+      } catch (includeErr) {
+        response = await fetch(url, { credentials: 'omit' });
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
       const arrayBuffer = await response.arrayBuffer();
       const fileData = new Uint8Array(arrayBuffer);
-      this.originalPdfData = fileData;
 
+      // Verify %PDF- magic header before passing to PDF.js
+      const isPdfBytes =
+        fileData.length >= 5 &&
+        fileData[0] === 0x25 &&
+        fileData[1] === 0x50 &&
+        fileData[2] === 0x44 &&
+        fileData[3] === 0x46;
+
+      if (!isPdfBytes) {
+        throw new Error('NOT_A_PDF');
+      }
+
+      this.originalPdfData = fileData;
       if (progressText) progressText.textContent = '';
       await this._loadPDF(fileData);
     } catch (err) {
       console.error('Fetch error:', err);
-      alert('Could not download this PDF automatically (it might be blocked or require login). Please download the PDF to your computer and upload it here manually.');
+      if (progressText) progressText.textContent = '';
+
+      if (url.startsWith('file://')) {
+        alert('Browser security blocks extensions from reading local file:// URLs directly. Drag and drop the PDF anywhere onto this window or click Browse to open it.');
+      } else if (err.message === 'NOT_A_PDF') {
+        alert('This URL did not return a PDF file (it may require login or redirect). Please save the PDF and drop it onto this window.');
+      } else {
+        alert('Could not download this PDF automatically (it might be blocked or require login). Please save the PDF and drop it onto this window.');
+      }
       this._goBack();
     }
   }
@@ -197,6 +230,7 @@ class PDFDarkMode {
       console.error('PDF loading error:', error);
       if (progressText) progressText.textContent = '';
       alert('Error processing PDF. Please try another file.');
+      this._goBack();
     }
   }
 
@@ -285,9 +319,11 @@ class PDFDarkMode {
 
     // Update initial UI state
     const fileNameDisplay = document.getElementById('fileNameDisplay');
+    const displayName = (this.originalFileName || 'Document') + '.pdf';
     if (fileNameDisplay) {
-      fileNameDisplay.textContent = this.originalFileName + '.pdf';
+      fileNameDisplay.textContent = displayName;
     }
+    document.title = displayName;
 
     const zoomText = document.getElementById('zoomLevelText');
     if (zoomText) {
@@ -347,12 +383,15 @@ class PDFDarkMode {
     uploadSection?.classList.add('hidden');
     previewSection?.classList.remove('hidden');
 
+    const displayName = (this.originalFileName || 'Document') + '.pdf';
     if (fileNameDisplay) {
-      fileNameDisplay.textContent = this.originalFileName + '.pdf';
+      fileNameDisplay.textContent = displayName;
     }
+    document.title = displayName;
   }
 
   _goBack() {
+    document.title = 'PDF Dark Mode Reader';
     // Destroy all subsystems
     this._destroySubsystems();
 
